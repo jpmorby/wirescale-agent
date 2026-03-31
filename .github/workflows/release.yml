@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build and release
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        include:
+          - os: linux
+            arch: amd64
+            goos: linux
+            goarch: amd64
+          - os: linux
+            arch: arm64
+            goos: linux
+            goarch: arm64
+          - os: darwin
+            arch: amd64
+            goos: darwin
+            goarch: amd64
+          - os: darwin
+            arch: arm64
+            goos: darwin
+            goarch: arm64
+          - os: windows
+            arch: amd64
+            goos: windows
+            goarch: amd64
+            ext: .exe
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+          VERSION: ${{ github.ref_name }}
+        run: |
+          OUTPUT="wirescale-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}"
+          go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" \
+            -o "dist/${OUTPUT}" ./cmd/wirescale-agent
+          echo "Built: dist/${OUTPUT}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wirescale-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/
+
+  release:
+    name: Create release
+    runs-on: ubuntu-latest
+    needs: build
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum wirescale-* > checksums.txt
+          cat checksums.txt
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        env:
+          VERSION: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        with:
+          name: WireScale Agent ${{ github.ref_name }}
+          body: |
+            ## WireScale Agent ${{ github.ref_name }}
+
+            ### Install
+
+            ```sh
+            curl -fsSL https://get.wirescale.dev | sh
+            ```
+
+            ### Manual download
+
+            | Platform | Architecture | Download |
+            |----------|-------------|---------|
+            | Linux    | amd64       | [wirescale-linux-amd64](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/wirescale-linux-amd64) |
+            | Linux    | arm64       | [wirescale-linux-arm64](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/wirescale-linux-arm64) |
+            | macOS    | amd64       | [wirescale-darwin-amd64](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/wirescale-darwin-amd64) |
+            | macOS    | arm64 (M1+) | [wirescale-darwin-arm64](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/wirescale-darwin-arm64) |
+            | Windows  | amd64       | [wirescale-windows-amd64.exe](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/wirescale-windows-amd64.exe) |
+
+            Verify your download with `checksums.txt`.
+          files: |
+            dist/wirescale-*
+            dist/checksums.txt
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}

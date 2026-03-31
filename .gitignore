@@ -1,0 +1,4 @@
+dist/
+wirescale
+wirescale.exe
+*.test
